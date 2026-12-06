@@ -113,18 +113,32 @@ export class AgentWorkflowClient {
 
   /**
    * Agent submits a reply to a dispatched task and returns the canonical replyHash.
+   * Resolves the canonical replyHash after the transaction receipt confirms success:
+   * reads AgentReplyAnchored from the receipt logs, falling back to
+   * getReplyHashByOperation for idempotent retries that emit no new event.
    */
   async onAgentReply(reply: AgentReply): Promise<Hex> {
-    const { request, result } = await this.publicClient.simulateContract({
-      address: this.address,
+    const receipt = await this.send('onAgentReply', [reply])
+    if (receipt.status !== 'success') {
+      throw new Error(`onAgentReply: transaction reverted (${receipt.transactionHash})`)
+    }
+    const logs = parseEventLogs({
       abi: this.abi,
-      functionName: 'onAgentReply',
-      args: [reply],
-      account: this.walletClient.account,
-    } as never)
-    const hash = await this.walletClient.writeContract(request as never)
-    await this.publicClient.waitForTransactionReceipt({ hash })
-    return result as Hex
+      logs: receipt.logs,
+      eventName: 'AgentReplyAnchored',
+    })
+    if (logs.length > 0) {
+      return logs[0].args.replyHash
+    }
+    const resolved = await this.getReplyHashByOperation(
+      reply.workflowRunId,
+      reply.replier,
+      reply.operationId,
+    )
+    if (resolved === '0x0000000000000000000000000000000000000000000000000000000000000000') {
+      throw new Error('onAgentReply: replyHash not found in AgentReplyAnchored event or operation registry')
+    }
+    return resolved
   }
 
   /**

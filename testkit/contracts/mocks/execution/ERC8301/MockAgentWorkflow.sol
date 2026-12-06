@@ -52,6 +52,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
     mapping(bytes32 => StoredTask) private _tasks;
     mapping(bytes32 => StoredReply) private _replies;
     mapping(bytes32 => bytes32) private _replyByOperation;
+    mapping(bytes32 => bytes32) private _digestByOperation;
     mapping(bytes32 => RunState) private _runs;
     uint256 private _nonce;
 
@@ -114,8 +115,10 @@ contract MockAgentWorkflow is IAgentWorkflow {
         require(reply.operationId != bytes32(0), "MockAgentWorkflow: zero operationId");
 
         bytes32 opKey = _operationKey(reply.workflowRunId, reply.replier, reply.operationId);
+        bytes32 digest = _computeReplyDigest(reply);
         bytes32 existing = _replyByOperation[opKey];
         if (existing != bytes32(0)) {
+            require(_digestByOperation[opKey] == digest, "MockAgentWorkflow: conflicting reply for operationId");
             return existing;
         }
 
@@ -126,6 +129,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
 
         _storeReplyFromCalldata(replyHash, reply);
         _replyByOperation[opKey] = replyHash;
+        _digestByOperation[opKey] = digest;
 
         emit AgentReplyAnchored(reply.workflowRunId, replyHash, reply.replier);
         emit NewAgentTask(reply.workflowRunId, 2, bytes32(0));
@@ -162,6 +166,11 @@ contract MockAgentWorkflow is IAgentWorkflow {
         bytes32 operationId
     ) internal pure returns (bytes32) {
         return keccak256(abi.encode(workflowRunId, replier, operationId));
+    }
+
+    function _computeReplyDigest(AgentReply memory reply) internal pure returns (bytes32) {
+        bytes32 innerHash = keccak256(abi.encodePacked(reply.prevTaskHashes));
+        return keccak256(abi.encode(reply.outputHash, reply.replier, innerHash, reply.workflowRunId));
     }
 
     function _computeReplyHash(AgentReply memory reply) internal pure returns (bytes32) {

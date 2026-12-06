@@ -153,11 +153,11 @@ func TestERC8301AgentWorkflow(t *testing.T) {
 		t.Errorf("GetReplyHashByOperation(unknown) = %s, want zero hash", unknownByOp.Hex())
 	}
 
-	// ── idempotent retry under same operationId returns canonical replyHash
+	// ── idempotent retry (same payload, later timestamp) returns canonical replyHash
 	retryReply := erc8301.AgentReply{
 		OperationId:    opID,
-		OutputHash:     crypto.Keccak256Hash([]byte("agent-1 retry output")),
-		Output:         []byte("agent-1 retry output"),
+		OutputHash:     reply.OutputHash,
+		Output:         reply.Output,
 		Timestamp:      big.NewInt(1700000010),
 		Replier:        signer,
 		PrevTaskHashes: []common.Hash{info.TaskHash},
@@ -169,6 +169,20 @@ func TestERC8301AgentWorkflow(t *testing.T) {
 	}
 	if retryHash != replyHash {
 		t.Errorf("OnAgentReply(retry) = %s, want canonical %s", retryHash.Hex(), replyHash.Hex())
+	}
+
+	// ── conflicting payload under same operationId must report failure ────
+	conflictingReply := erc8301.AgentReply{
+		OperationId:    opID,
+		OutputHash:     crypto.Keccak256Hash([]byte("agent-1 conflicting output")),
+		Output:         []byte("agent-1 conflicting output"),
+		Timestamp:      big.NewInt(1700000020),
+		Replier:        signer,
+		PrevTaskHashes: []common.Hash{info.TaskHash},
+		WorkflowRunId:  info.WorkflowRunId,
+	}
+	if gotHash, _, err := client.OnAgentReply(context.Background(), conflictingReply); err == nil {
+		t.Fatalf("OnAgentReply(conflict) succeeded with %s, want revert error", gotHash.Hex())
 	}
 
 	storedReply, verifier, replyProven, digest, err := client.GetReply(context.Background(), replyHash)

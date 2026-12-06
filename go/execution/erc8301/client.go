@@ -205,6 +205,9 @@ func (c *AgentWorkflowClient) OnAgentReply(ctx context.Context, reply AgentReply
 	if err != nil {
 		return common.Hash{}, nil, fmt.Errorf("erc8301: wait for onAgentReply to mine: %w", err)
 	}
+	if receipt.Status != types.ReceiptStatusSuccessful {
+		return common.Hash{}, tx, fmt.Errorf("erc8301: onAgentReply transaction reverted: %s", tx.Hash().Hex())
+	}
 	if replyHash, ok, err := parseAgentReplyAnchored(receipt); err != nil {
 		return common.Hash{}, nil, err
 	} else if ok {

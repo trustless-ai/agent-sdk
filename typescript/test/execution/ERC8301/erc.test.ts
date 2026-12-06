@@ -94,13 +94,22 @@ describe('AgentWorkflowClient (ERC-8301)', () => {
     )
     expect(unknown).toBe('0x0000000000000000000000000000000000000000000000000000000000000000')
 
-    // Retry under same operationId returns canonical replyHash
+    // Idempotent retry (same payload, later timestamp) resolves to the first canonical replyHash
     const retryHash = await client.onAgentReply({
       ...reply,
-      outputHash: keccak256(toHex('retry output')),
       timestamp: now + 10n,
     })
     expect(retryHash).toBe(replyHash)
+
+    // Conflicting payload under the same operationId must revert
+    await expect(
+      client.onAgentReply({
+        ...reply,
+        outputHash: keccak256(toHex('conflicting output')),
+        output: toHex('conflicting output'),
+        timestamp: now + 20n,
+      }),
+    ).rejects.toThrow()
 
     const { reply: storedReply, verifier, proven } = await client.getReply(replyHash)
     expect(storedReply.operationId).toBe(operationId)

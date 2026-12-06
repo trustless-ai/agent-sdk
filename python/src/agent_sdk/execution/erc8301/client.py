@@ -175,6 +175,10 @@ class AgentWorkflowClient:
         raw = _reply_to_raw(reply)
         tx_hash = self._contract.functions.onAgentReply(raw).transact()
         receipt = self._w3.eth.wait_for_transaction_receipt(tx_hash)
+        if receipt.get("status") != 1:
+            raise RuntimeError(
+                f"on_agent_reply: transaction reverted ({_to_hex_str(tx_hash)})"
+            )
         events = self._contract.events.AgentReplyAnchored().process_receipt(
             receipt, errors=DISCARD
         )

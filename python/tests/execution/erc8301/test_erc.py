@@ -102,11 +102,11 @@ def test_submits_reply_and_retrieves_it(client):
     )
     assert unknown is None
 
-    # Retry under the same operation_id resolves to the same canonical replyHash
+    # Idempotent retry (same payload, later timestamp) resolves to the first canonical replyHash
     retry_reply = AgentReply(
         operation_id=operation_id,
-        output_hash=_keccak_hex("retry output"),
-        output=b"retry output",
+        output_hash=output_hash,
+        output=b"reply output",
         timestamp=now + 10,
         replier=account.address,
         prev_task_hashes=[],
@@ -114,6 +114,19 @@ def test_submits_reply_and_retrieves_it(client):
     )
     retry_hash = cl.on_agent_reply(retry_reply)
     assert retry_hash == reply_hash
+
+    # Conflicting payload under the same operation_id must fail rather than returning the old hash
+    conflicting_reply = AgentReply(
+        operation_id=operation_id,
+        output_hash=_keccak_hex("conflicting output"),
+        output=b"conflicting output",
+        timestamp=now + 20,
+        replier=account.address,
+        prev_task_hashes=[],
+        workflow_run_id=event.workflow_run_id,
+    )
+    with pytest.raises(Exception):
+        cl.on_agent_reply(conflicting_reply)
 
     reply_result = cl.get_reply(reply_hash)
     assert reply_result.reply.operation_id == operation_id

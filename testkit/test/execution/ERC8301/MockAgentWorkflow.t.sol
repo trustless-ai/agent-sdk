@@ -100,19 +100,36 @@ contract MockAgentWorkflowTest is Test {
             "unknown operation must return bytes32(0)"
         );
 
-        // Retry with same operationId resolves to the same canonical replyHash
+        // Idempotent retry: same replyDigest with a later timestamp returns the first
+        // canonical replyHash without emitting a new AgentReplyAnchored event.
         AgentReply memory retryReply = AgentReply({
             operationId: opId,
-            outputHash: keccak256("different retry output"),
-            output: "different retry output",
+            outputHash: outputHash,
+            output: "reply output",
             timestamp: block.timestamp + 10,
             replier: alice,
             prevTaskHashes: prevTaskHashes,
             workflowRunId: runId
         });
+        vm.recordLogs();
         vm.prank(alice);
         bytes32 retryHash = workflow.onAgentReply(retryReply);
         assertEq(retryHash, replyHash, "retry under same operationId must return canonical replyHash");
+        assertEq(vm.getRecordedLogs().length, 0, "idempotent retry must not emit AgentReplyAnchored");
+
+        // Conflicting payload under the same operationId must revert.
+        AgentReply memory conflictingReply = AgentReply({
+            operationId: opId,
+            outputHash: keccak256("different conflicting output"),
+            output: "different conflicting output",
+            timestamp: block.timestamp + 20,
+            replier: alice,
+            prevTaskHashes: prevTaskHashes,
+            workflowRunId: runId
+        });
+        vm.prank(alice);
+        vm.expectRevert("MockAgentWorkflow: conflicting reply for operationId");
+        workflow.onAgentReply(conflictingReply);
 
         (AgentReply memory storedReply,,,) = workflow.getAgentReply(replyHash);
         assertEq(storedReply.operationId, opId);
