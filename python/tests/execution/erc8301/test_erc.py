@@ -69,9 +69,11 @@ def test_submits_reply_and_retrieves_it(client):
 
     event = cl.run(input_hash, b"test reply", expires_at)
     now = int(time.time())
+    operation_id = _keccak_hex("op-reply-1")
     output_hash = _keccak_hex("reply output")
 
     reply = AgentReply(
+        operation_id=operation_id,
         output_hash=output_hash,
         output=b"reply output",
         timestamp=now,
@@ -80,16 +82,54 @@ def test_submits_reply_and_retrieves_it(client):
         workflow_run_id=event.workflow_run_id,
     )
 
-    cl.on_agent_reply(reply)
+    returned_hash = cl.on_agent_reply(reply)
 
     # Compute the expected replyHash
     from agent_sdk.execution.erc8301.recompute import compute_reply_hash
 
     reply_hash = compute_reply_hash(
-        output_hash, now, account.address, "0x", event.workflow_run_id,
+        operation_id, output_hash, now, account.address, "0x", event.workflow_run_id,
     )
+    assert returned_hash == reply_hash
+
+    resolved = cl.get_reply_hash_by_operation(
+        event.workflow_run_id, account.address, operation_id
+    )
+    assert resolved == reply_hash
+
+    unknown = cl.get_reply_hash_by_operation(
+        event.workflow_run_id, account.address, _keccak_hex("op-unknown")
+    )
+    assert unknown is None
+
+    # Idempotent retry (same payload, later timestamp) resolves to the first canonical replyHash
+    retry_reply = AgentReply(
+        operation_id=operation_id,
+        output_hash=output_hash,
+        output=b"reply output",
+        timestamp=now + 10,
+        replier=account.address,
+        prev_task_hashes=[],
+        workflow_run_id=event.workflow_run_id,
+    )
+    retry_hash = cl.on_agent_reply(retry_reply)
+    assert retry_hash == reply_hash
+
+    # Conflicting payload under the same operation_id must fail rather than returning the old hash
+    conflicting_reply = AgentReply(
+        operation_id=operation_id,
+        output_hash=_keccak_hex("conflicting output"),
+        output=b"conflicting output",
+        timestamp=now + 20,
+        replier=account.address,
+        prev_task_hashes=[],
+        workflow_run_id=event.workflow_run_id,
+    )
+    with pytest.raises(Exception):
+        cl.on_agent_reply(conflicting_reply)
 
     reply_result = cl.get_reply(reply_hash)
+    assert reply_result.reply.operation_id == operation_id
     assert reply_result.reply.output_hash == output_hash
     assert reply_result.reply.replier.lower() == account.address.lower()
     assert reply_result.reply.workflow_run_id == event.workflow_run_id
@@ -104,9 +144,11 @@ def test_marks_reply_as_proven(client):
 
     event = cl.run(input_hash, b"test prove", expires_at)
     now = int(time.time())
+    operation_id = _keccak_hex("op-prove-1")
     output_hash = _keccak_hex("prove output")
 
     reply = AgentReply(
+        operation_id=operation_id,
         output_hash=output_hash,
         output=b"prove output",
         timestamp=now,
@@ -115,13 +157,14 @@ def test_marks_reply_as_proven(client):
         workflow_run_id=event.workflow_run_id,
     )
 
-    cl.on_agent_reply(reply)
+    returned_hash = cl.on_agent_reply(reply)
 
     from agent_sdk.execution.erc8301.recompute import compute_reply_hash
 
     reply_hash = compute_reply_hash(
-        output_hash, now, account.address, "0x", event.workflow_run_id,
+        operation_id, output_hash, now, account.address, "0x", event.workflow_run_id,
     )
+    assert returned_hash == reply_hash
 
     cl.on_agent_prove([reply_hash], b"proof")
 
@@ -145,3 +188,33 @@ def test_reverts_on_nonexistent_reply(client):
 
     with pytest.raises(ContractLogicError):
         cl.get_reply(fake_hash)
+
+
+def test_on_agent_reply_reverted_receipt_does_not_fallback(client, monkeypatch):
+    """A mined-but-reverted tx (status=0) must raise rather than fall back to get_reply_hash_by_operation."""
+    cl, account, _ = client
+    event = cl.run(_keccak_hex("reverted receipt test"), b"reverted receipt test", int(time.time()) + 1000)
+    now = int(time.time())
+    operation_id = _keccak_hex("op-reverted-receipt")
+    output_hash = _keccak_hex("initial output")
+
+    reply = AgentReply(
+        operation_id=operation_id,
+        output_hash=output_hash,
+        output=b"initial output",
+        timestamp=now,
+        replier=account.address,
+        prev_task_hashes=[],
+        workflow_run_id=event.workflow_run_id,
+    )
+    cl.on_agent_reply(reply)
+
+    # Force a mined-but-reverted receipt (bypassing gas estimation) even though
+    # operation_id is already anchored on-chain.
+    monkeypatch.setattr(
+        cl._w3.eth,
+        "wait_for_transaction_receipt",
+        lambda _tx_hash: {"status": 0, "logs": []},
+    )
+    with pytest.raises(RuntimeError, match="transaction reverted"):
+        cl.on_agent_reply(reply)
