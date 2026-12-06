@@ -113,6 +113,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
 
     function onAgentReply(AgentReply calldata reply) external returns (bytes32 replyHash) {
         require(reply.operationId != bytes32(0), "MockAgentWorkflow: zero operationId");
+        require(reply.replier == msg.sender, "MockAgentWorkflow: replier must equal msg.sender");
 
         bytes32 opKey = _operationKey(reply.workflowRunId, reply.replier, reply.operationId);
         bytes32 digest = _computeReplyDigest(reply);

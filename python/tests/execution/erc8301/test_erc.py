@@ -188,3 +188,33 @@ def test_reverts_on_nonexistent_reply(client):
 
     with pytest.raises(ContractLogicError):
         cl.get_reply(fake_hash)
+
+
+def test_on_agent_reply_reverted_receipt_does_not_fallback(client, monkeypatch):
+    """A mined-but-reverted tx (status=0) must raise rather than fall back to get_reply_hash_by_operation."""
+    cl, account, _ = client
+    event = cl.run(_keccak_hex("reverted receipt test"), b"reverted receipt test", int(time.time()) + 1000)
+    now = int(time.time())
+    operation_id = _keccak_hex("op-reverted-receipt")
+    output_hash = _keccak_hex("initial output")
+
+    reply = AgentReply(
+        operation_id=operation_id,
+        output_hash=output_hash,
+        output=b"initial output",
+        timestamp=now,
+        replier=account.address,
+        prev_task_hashes=[],
+        workflow_run_id=event.workflow_run_id,
+    )
+    cl.on_agent_reply(reply)
+
+    # Force a mined-but-reverted receipt (bypassing gas estimation) even though
+    # operation_id is already anchored on-chain.
+    monkeypatch.setattr(
+        cl._w3.eth,
+        "wait_for_transaction_receipt",
+        lambda _tx_hash: {"status": 0, "logs": []},
+    )
+    with pytest.raises(RuntimeError, match="transaction reverted"):
+        cl.on_agent_reply(reply)

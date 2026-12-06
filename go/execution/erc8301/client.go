@@ -205,22 +205,33 @@ func (c *AgentWorkflowClient) OnAgentReply(ctx context.Context, reply AgentReply
 	if err != nil {
 		return common.Hash{}, nil, fmt.Errorf("erc8301: wait for onAgentReply to mine: %w", err)
 	}
-	if receipt.Status != types.ReceiptStatusSuccessful {
-		return common.Hash{}, tx, fmt.Errorf("erc8301: onAgentReply transaction reverted: %s", tx.Hash().Hex())
+	replyHash, err := c.resolveReplyReceipt(ctx, receipt, tx.Hash(), reply)
+	if err != nil {
+		return common.Hash{}, tx, err
 	}
-	if replyHash, ok, err := parseAgentReplyAnchored(receipt); err != nil {
-		return common.Hash{}, nil, err
+	return replyHash, tx, nil
+}
+
+// resolveReplyReceipt extracts the canonical replyHash from a mined
+// onAgentReply receipt. Reverted receipts always return an error and never
+// fall back to GetReplyHashByOperation.
+func (c *AgentWorkflowClient) resolveReplyReceipt(ctx context.Context, receipt *types.Receipt, txHash common.Hash, reply AgentReply) (common.Hash, error) {
+	if receipt.Status != types.ReceiptStatusSuccessful {
+		return common.Hash{}, fmt.Errorf("erc8301: onAgentReply transaction reverted: %s", txHash.Hex())
+	}
+	if replyHash, ok, err := parseAgentReplyAnchored(receipt, c.address); err != nil {
+		return common.Hash{}, err
 	} else if ok {
-		return replyHash, tx, nil
+		return replyHash, nil
 	}
 	resolved, err := c.GetReplyHashByOperation(ctx, reply.WorkflowRunId, reply.Replier, reply.OperationId)
 	if err != nil {
-		return common.Hash{}, nil, fmt.Errorf("erc8301: resolve replyHash after onAgentReply: %w", err)
+		return common.Hash{}, fmt.Errorf("erc8301: resolve replyHash after onAgentReply: %w", err)
 	}
 	if resolved == (common.Hash{}) {
-		return common.Hash{}, nil, fmt.Errorf("erc8301: replyHash not found in AgentReplyAnchored event or operation registry")
+		return common.Hash{}, fmt.Errorf("erc8301: replyHash not found in AgentReplyAnchored event or operation registry")
 	}
-	return resolved, tx, nil
+	return resolved, nil
 }
 
 // OnAgentProve submits a cryptographic proof covering one or more anchored
@@ -355,10 +366,11 @@ func parseNewAgentTask(receipt *types.Receipt) (RunInfo, error) {
 }
 
 // parseAgentReplyAnchored extracts replyHash from an AgentReplyAnchored event
-// log (topic 0 = event signature; topic 1 = workflowRunId; topic 2 = replyHash;
-// topic 3 = replier). Returns ok=false if the receipt contains no such event
-// (e.g. an idempotent retry that returned the existing canonical replyHash).
-func parseAgentReplyAnchored(receipt *types.Receipt) (common.Hash, bool, error) {
+// log emitted by emitter (topic 0 = event signature; topic 1 = workflowRunId;
+// topic 2 = replyHash; topic 3 = replier). Returns ok=false if the receipt
+// contains no such event from emitter (e.g. an idempotent retry that returned
+// the existing canonical replyHash).
+func parseAgentReplyAnchored(receipt *types.Receipt, emitter common.Address) (common.Hash, bool, error) {
 	a, err := AgentWorkflowABI()
 	if err != nil {
 		return common.Hash{}, false, fmt.Errorf("erc8301: parse ABI: %w", err)
@@ -368,6 +380,9 @@ func parseAgentReplyAnchored(receipt *types.Receipt) (common.Hash, bool, error) 
 		return common.Hash{}, false, fmt.Errorf("erc8301: ABI has no event AgentReplyAnchored")
 	}
 	for _, log := range receipt.Logs {
+		if log.Address != emitter {
+			continue
+		}
 		if len(log.Topics) == 0 || log.Topics[0] != evt.ID {
 			continue
 		}

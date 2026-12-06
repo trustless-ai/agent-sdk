@@ -82,6 +82,12 @@ contract MockAgentWorkflowTest is Test {
             workflowRunId: runId
         });
 
+        // Non-replier cannot claim another address's operationId
+        address bob = address(0xB0B);
+        vm.prank(bob);
+        vm.expectRevert("MockAgentWorkflow: replier must equal msg.sender");
+        workflow.onAgentReply(reply);
+
         vm.prank(alice);
         bytes32 returnedHash = workflow.onAgentReply(reply);
 

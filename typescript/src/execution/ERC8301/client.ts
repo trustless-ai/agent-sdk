@@ -122,9 +122,10 @@ export class AgentWorkflowClient {
     if (receipt.status !== 'success') {
       throw new Error(`onAgentReply: transaction reverted (${receipt.transactionHash})`)
     }
+    const emitter = this.address.toLowerCase()
     const logs = parseEventLogs({
       abi: this.abi,
-      logs: receipt.logs,
+      logs: receipt.logs.filter((log) => log.address.toLowerCase() === emitter),
       eventName: 'AgentReplyAnchored',
     })
     if (logs.length > 0) {

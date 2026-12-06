@@ -179,9 +179,13 @@ class AgentWorkflowClient:
             raise RuntimeError(
                 f"on_agent_reply: transaction reverted ({_to_hex_str(tx_hash)})"
             )
-        events = self._contract.events.AgentReplyAnchored().process_receipt(
-            receipt, errors=DISCARD
-        )
+        events = [
+            e
+            for e in self._contract.events.AgentReplyAnchored().process_receipt(
+                receipt, errors=DISCARD
+            )
+            if e["address"].lower() == self._contract.address.lower()
+        ]
         if events:
             return _to_hex_str(events[0]["args"]["replyHash"])
         resolved = self.get_reply_hash_by_operation(
