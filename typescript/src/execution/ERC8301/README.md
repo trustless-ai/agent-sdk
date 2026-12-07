@@ -14,7 +14,8 @@
 - `result(workflowRunId)` — queries the run's terminal state
 - `getTask(taskHash)` — returns `{task, proven}`
 - `getReply(replyHash)` — returns `{reply, verifier, proven, verificationDigest}`
-- `onAgentReply(reply)` — submits a reply to a dispatched task
+- `getReplyHashByOperation(workflowRunId, replier, operationId)` — resolves a logical reply operation to its canonical `replyHash` (`bytes32(0)` if unknown)
+- `onAgentReply(reply)` — submits a reply to a dispatched task and returns the canonical `replyHash`
 - `onAgentProve(replyHashes, proof)` — submits a cryptographic proof for anchored replies
 
 Tests deploy `testkit`'s `MockAgentWorkflow` to a local `anvil` node and call through this client.
@@ -35,8 +36,8 @@ Both hash computations are defined in ERC-8301 and can be reproduced off-chain f
 
    ABI encode types: `[uint8, uint256, bytes32, uint256, uint256, bytes32, bytes32]`
 
-2. **`computeReplyHash(outputHash, timestamp, replier, prevTaskHashesPacked, workflowRunId)`** — computes `replyHash = keccak256(abi.encode(outputHash, timestamp, replier, innerHash, workflowRunId))` with the same inner hash pattern.
+2. **`computeReplyHash(operationId, outputHash, timestamp, replier, prevTaskHashesPacked, workflowRunId)`** — computes `replyHash = keccak256(abi.encode(operationId, outputHash, timestamp, replier, innerHash, workflowRunId))` with the same inner hash pattern.
 
-   ABI encode types: `[bytes32, uint256, address, bytes32, bytes32]`
+   ABI encode types: `[bytes32, bytes32, uint256, address, bytes32, bytes32]`
 
 The recompute tests are pure function calls with no RPC, no anvil, and no deployed contract.

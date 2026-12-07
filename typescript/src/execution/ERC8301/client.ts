@@ -100,10 +100,46 @@ export class AgentWorkflowClient {
   }
 
   /**
-   * Agent submits a reply to a dispatched task.
+   * Resolve a logical reply operation to its canonical replyHash.
+   * Returns bytes32(0) if unknown.
    */
-  async onAgentReply(reply: AgentReply): Promise<void> {
-    await this.send('onAgentReply', [reply])
+  async getReplyHashByOperation(
+    workflowRunId: Hex,
+    replier: Address,
+    operationId: Hex,
+  ): Promise<Hex> {
+    return this.read<Hex>('getReplyHashByOperation', [workflowRunId, replier, operationId])
+  }
+
+  /**
+   * Agent submits a reply to a dispatched task and returns the canonical replyHash.
+   * Resolves the canonical replyHash after the transaction receipt confirms success:
+   * reads AgentReplyAnchored from the receipt logs, falling back to
+   * getReplyHashByOperation for idempotent retries that emit no new event.
+   */
+  async onAgentReply(reply: AgentReply): Promise<Hex> {
+    const receipt = await this.send('onAgentReply', [reply])
+    if (receipt.status !== 'success') {
+      throw new Error(`onAgentReply: transaction reverted (${receipt.transactionHash})`)
+    }
+    const emitter = this.address.toLowerCase()
+    const logs = parseEventLogs({
+      abi: this.abi,
+      logs: receipt.logs.filter((log) => log.address.toLowerCase() === emitter),
+      eventName: 'AgentReplyAnchored',
+    })
+    if (logs.length > 0) {
+      return logs[0].args.replyHash
+    }
+    const resolved = await this.getReplyHashByOperation(
+      reply.workflowRunId,
+      reply.replier,
+      reply.operationId,
+    )
+    if (resolved === '0x0000000000000000000000000000000000000000000000000000000000000000') {
+      throw new Error('onAgentReply: replyHash not found in AgentReplyAnchored event or operation registry')
+    }
+    return resolved
   }
 
   /**

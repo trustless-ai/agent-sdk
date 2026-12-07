@@ -5,7 +5,7 @@
 | Claim | Verdict | Rationale |
 |-------|---------|-----------|
 | taskHash (`keccak256(abi.encode(stage, taskSeq, inputHash, timestamp, expiresAt, innerHash, workflowRunId))`) | **YES — pure recompute** | Deterministic function of public struct fields. The contract exposes the full struct via `getAgentTask()`, so anyone can independently recompute the hash without trusting the party who submitted the task. |
-| replyHash (`keccak256(abi.encode(outputHash, timestamp, replier, innerHash, workflowRunId))`) | **YES — pure recompute** | Same shape as taskHash: pure function of the struct fields exposed by `getAgentReply()`. |
+| replyHash (`keccak256(abi.encode(operationId, outputHash, timestamp, replier, innerHash, workflowRunId))`) | **YES — pure recompute** | Same shape as taskHash: pure function of the struct fields exposed by `getAgentReply()`. |
 | Workflow FSM correctness (gate validation, stage progression) | **NOT verifiable** | The FSM transition logic is implementation-defined with no interface-level specification — no generic recompute check exists. |
 | `getAgentTask` / `getAgentReply` (on-chain struct reads) | **YES — contract-level verify** | `view` functions anyone can call via a read-only `eth_call` (no gas, no key). Give the contract's authoritative answer without broadcasting. |
 
@@ -29,7 +29,8 @@ read-only client):
 | `Result(workflowRunId)` | Read the run's terminal state (`RunStatus`, final task hash, completion time). |
 | `GetTask(taskHash)` | Read the stored `AgentTask` + proven status. Errors on unknown taskHash. |
 | `GetReply(replyHash)` | Read the stored `AgentReply` + verifier, proven, verificationDigest. Errors on unknown replyHash. |
-| `OnAgentReply(reply)` | Broadcast `onAgentReply(reply)` — the contract anchors the reply under its derived replyHash. `reply.Replier` MUST equal the signer. |
+| `GetReplyHashByOperation(workflowRunId, replier, operationId)` | Resolve a logical reply operation to its canonical `replyHash` (`common.Hash{}` if unknown). |
+| `OnAgentReply(reply)` | Broadcast `onAgentReply(reply)` and return `(common.Hash, *types.Transaction, error)` with the canonical `replyHash`. `reply.Replier` MUST equal the signer. |
 | `OnAgentProve(replyHashes, proof)` | Broadcast `onAgentProve(replyHashes, proof)` to mark anchored replies proven. |
 
 The client is a concrete struct wrapping `*ethclient.Client`,
@@ -48,7 +49,7 @@ info, err := client.Run(context.Background(), inputHash, nil, 2000000000)
 Two deterministic computations reproducible off-chain from public inputs:
 
 - **`ComputeTaskHash(stage uint8, taskSeq uint64, inputHash common.Hash, timestamp uint64, expiresAt uint64, prevReplyHashesPacked []byte, workflowRunId common.Hash) (common.Hash, error)`** — the ERC-8301 task hash; the mixed-type `abi.encode` pattern (`uint8, uint256, bytes32, uint256, uint256, bytes32, bytes32`, all static → bare 224-byte concatenation). Pass nil for an empty prev-reply list. Golden vector (recompute-kit `8301/task-hash`, cross-verified against the TypeScript and Rust SDKs): `stage: 1, taskSeq: 0, inputHash: 0x1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8, timestamp: 1700000000, expiresAt: 1700001000, prevReplyHashesPacked: empty, workflowRunId: 0x0000…deadbeef` → `0xf1f404c844a4aff1d0d7d17cebb518a2d386197aad09ab86517eaa01448301ec`.
-- **`ComputeReplyHash(outputHash common.Hash, timestamp uint64, replier common.Address, prevTaskHashesPacked []byte, workflowRunId common.Hash) (common.Hash, error)`** — the ERC-8301 reply hash (`bytes32, uint256, address, bytes32, bytes32`; the address left-pads to 32 bytes like any static value). No recompute-kit conformance vector exists for replies yet — the Go golden was computed with the TypeScript SDK's `computeReplyHash` and hard-coded: `outputHash: 0xabcd0000…0000, timestamp: 1700000000, replier: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, prevTaskHashesPacked: empty, workflowRunId: 0x0000…deadbeef` → `0x65aa5c380a15de82c67b2fb95dacfb12cb327939fd3867c3eb1b64729f17766d`.
+- **`ComputeReplyHash(operationId common.Hash, outputHash common.Hash, timestamp uint64, replier common.Address, prevTaskHashesPacked []byte, workflowRunId common.Hash) (common.Hash, error)`** — the ERC-8301 reply hash (`bytes32, bytes32, uint256, address, bytes32, bytes32`; the address left-pads to 32 bytes like any static value). Golden vector (computed and cross-verified with Foundry `cast` and the TypeScript/Python SDKs): `operationId: 0x1111…1111, outputHash: 0xabcd0000…0000, timestamp: 1700000000, replier: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, prevTaskHashesPacked: empty, workflowRunId: 0x0000…deadbeef` → `0x7bb5fd45a80bd78d3906574577b48905ac4f6e70e9bd4d4147399f5aa8ab2c15`.
 - **`ComputeInnerHash(prevHashesPacked []byte) common.Hash`** — the shared inner term: `keccak256(abi.encodePacked(hashesPacked))`; empty → `keccak256("")`, never the zero hash.
 
 The recompute functions are pure `abi.Arguments.Pack` + keccak256 with inline
