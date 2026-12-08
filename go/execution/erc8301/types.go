@@ -13,6 +13,7 @@ const (
 	RunStatusPending RunStatus = iota // Run is active; no result yet
 	RunStatusSuccess                  // FSM reached a terminal stage with all gates satisfied
 	RunStatusFailed                   // Run aborted
+	RunStatusNotFound                 // No run exists for the queried workflowRunId
 )
 
 // AgentTask is a task dispatched by the workflow contract to agents
