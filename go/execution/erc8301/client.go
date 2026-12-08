@@ -71,7 +71,7 @@ func (c *AgentWorkflowClient) Run(ctx context.Context, inputHash common.Hash, in
 // RunResult is the terminal state of a workflow run (ERC-8301
 // IAgentWorkflow.result).
 type RunResult struct {
-	Status        RunStatus   // Pending | Success | Failed.
+	Status        RunStatus   // Pending | Success | Failed | NotFound.
 	FinalTaskHash common.Hash // taskHash of the terminal AgentTask; zero if not Success.
 	CompletedAt   uint64      // block.timestamp at completion; 0 if not Success.
 }

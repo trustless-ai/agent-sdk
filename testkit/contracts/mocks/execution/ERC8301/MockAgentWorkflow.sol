@@ -19,6 +19,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
         uint8 status; // RunStatus as uint8 to avoid Solidity enum naming issues
         bytes32 finalTaskHash;
         uint256 completedAt;
+        bool exists;
     }
 
     /// @notice taskHash => AgentTask storage (packed via storeTask)
@@ -70,7 +71,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
             1, 0, inputHash, block.timestamp, expiresAt, emptyHashes, workflowRunId
         );
 
-        _runs[workflowRunId] = RunState({status: uint8(RunStatus.Pending), finalTaskHash: 0, completedAt: 0});
+        _runs[workflowRunId] = RunState({status: uint8(RunStatus.Pending), finalTaskHash: 0, completedAt: 0, exists: true});
 
         _storeTask(taskHash, 1, 0, inputHash, input, block.timestamp, expiresAt, emptyHashes, workflowRunId);
 
@@ -82,6 +83,7 @@ contract MockAgentWorkflow is IAgentWorkflow {
         returns (RunStatus status, bytes32 finalTaskHash, uint256 completedAt)
     {
         RunState storage rs = _runs[workflowRunId];
+        if (!rs.exists) return (RunStatus.NotFound, bytes32(0), 0);
         return (RunStatus(rs.status), rs.finalTaskHash, rs.completedAt);
     }
 

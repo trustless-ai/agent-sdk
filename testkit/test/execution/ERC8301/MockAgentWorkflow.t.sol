@@ -192,4 +192,19 @@ contract MockAgentWorkflowTest is Test {
         vm.expectRevert("MockAgentWorkflow: reply not found");
         workflow.getAgentReply(keccak256("nonexistent"));
     }
+
+    function test_Result_NotFoundForUnknownRun() external view {
+        (RunStatus status, bytes32 finalTaskHash, uint256 completedAt) =
+            workflow.result(keccak256("nonexistent"));
+        assertEq(uint8(status), uint8(RunStatus.NotFound), "unknown run must be NotFound");
+        assertEq(finalTaskHash, bytes32(0), "finalTaskHash must be zero");
+        assertEq(completedAt, 0, "completedAt must be zero");
+    }
+
+    function test_Result_PendingAfterRun() external {
+        vm.prank(alice);
+        bytes32 runId = workflow.run(keccak256("test"), "test input", block.timestamp + 1000);
+        (RunStatus status,,) = workflow.result(runId);
+        assertEq(uint8(status), uint8(RunStatus.Pending), "a started run must be Pending");
+    }
 }

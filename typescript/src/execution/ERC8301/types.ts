@@ -2,6 +2,7 @@ export enum RunStatus {
   Pending = 0,
   Success = 1,
   Failed = 2,
+  NotFound = 3,
 }
 
 export interface AgentTask {
